@@ -426,8 +426,10 @@
                     <button id="btnAddSheet" title="Tambah Lembar Baru" class="px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold">+ Lembar</button>
                     <button id="btnDupSheet" title="Duplikat Lembar" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px]">Duplikat</button>
                     <button id="btnRenameSheet" title="Ganti Nama Lembar" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px]">Nama</button>
-                    <button id="btnMoveSheetLeft" title="Pindah Kiri" class="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px]">◀</button>
-                    <button id="btnMoveSheetRight" title="Pindah Kanan" class="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px]">▶</button>
+                    <button id="btnMoveSheetFirst" title="Pindah ke Halaman Pertama" class="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px]">⇤</button>
+                    <button id="btnMoveSheetLeft" title="Geser Kiri (Halaman 1 → Terakhir)" class="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px]">◀</button>
+                    <button id="btnMoveSheetRight" title="Geser Kanan (Terakhir → Halaman 1)" class="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px]">▶</button>
+                    <button id="btnMoveSheetLast" title="Pindah ke Halaman Terakhir" class="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px]">⇥</button>
                     <button id="btnDelSheet" title="Hapus Lembar" class="px-2 py-1 rounded bg-red-950/60 hover:bg-red-900 text-red-300 text-[11px]">✕</button>
                 </div>
             </div>
@@ -539,7 +541,9 @@
                         </div>
                         <label class="flex items-center gap-2 cursor-pointer text-[11px]"><input type="checkbox" id="propImgMultiply" class="accent-emerald-500"><span>Mode Multiply (Hapus Putih)</span></label>
                         <label class="flex items-center gap-2 cursor-pointer text-[11px]"><input type="checkbox" id="propImgFrame" class="accent-emerald-500"><span>Bingkai & Judul Viewport</span></label>
+                        <label class="flex items-center gap-2 cursor-pointer text-[11px]"><input type="checkbox" id="propImgKeepAspect" checked class="accent-emerald-500"><span>Kunci Rasio Asli (Anti Gepeng)</span></label>
                         <label class="flex items-center gap-2 cursor-pointer text-[11px]"><input type="checkbox" id="propImgLock" class="accent-emerald-500"><span>Kunci Posisi Foto</span></label>
+                        <button id="btnResetImgAspect" class="w-full py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-emerald-300 border border-emerald-700/40">↻ Sesuaikan Bingkai ke Rasio Asli</button>
                     </div>
 
                     <!-- Khusus Simbol Tampak -->
@@ -885,7 +889,8 @@
             hoverPaper: null,
             history: { stack: [], idx: -1 },
             pendingUploadTargetId: null,
-            pendingMatPhotoId: null
+            pendingMatPhotoId: null,
+            draggedSheetIdx: null
         };
 
         // DOM Refs
@@ -1919,17 +1924,33 @@
             c.translate(obj.x + obj.w / 2, obj.y + obj.h / 2);
             c.rotate((obj.rot || 0) * Math.PI / 180);
             const hw = obj.w / 2, hh = obj.h / 2;
+            const hasLabelBar = !!(obj.showFrame && obj.src && obj.label);
+            const imgAreaH = hasLabelBar ? Math.max(4, obj.h - 6) : obj.h;
 
             if (obj.src) {
                 const img = getCachedImage(obj.src);
                 c.save();
+                c.beginPath(); c.rect(-hw, -hh, obj.w, imgAreaH); c.clip();
+                if (!obj.multiply) {
+                    c.fillStyle = bp ? 'rgba(30,58,138,0.25)' : '#ffffff';
+                    c.fillRect(-hw, -hh, obj.w, imgAreaH);
+                }
                 c.globalAlpha = obj.opacity ?? 1;
                 if (obj.multiply) c.globalCompositeOperation = 'multiply';
                 if (obj.filter === 'grayscale') c.filter = 'grayscale(100%)';
                 else if (obj.filter === 'cad') c.filter = 'grayscale(100%) contrast(210%) brightness(108%)';
-                c.beginPath(); c.rect(-hw, -hh, obj.w, obj.h); c.clip();
-                if (img && img.complete && img.naturalWidth) {
-                    c.drawImage(img, -hw, -hh, obj.w, obj.h);
+                if (img && img.complete && img.naturalWidth && img.naturalHeight) {
+                    obj.natW = img.naturalWidth;
+                    obj.natH = img.naturalHeight;
+                    if (obj.keepAspect !== false) {
+                        // Pertahankan rasio asli foto (contain) agar tidak pernah gepeng
+                        const r = Math.min(obj.w / img.naturalWidth, imgAreaH / img.naturalHeight);
+                        const dw = img.naturalWidth * r;
+                        const dh = img.naturalHeight * r;
+                        c.drawImage(img, -dw / 2, -hh + (imgAreaH - dh) / 2, dw, dh);
+                    } else {
+                        c.drawImage(img, -hw, -hh, obj.w, imgAreaH);
+                    }
                 }
                 c.restore();
             } else {
@@ -1947,7 +1968,7 @@
                 c.strokeStyle = fg;
                 c.lineWidth = 0.4;
                 c.strokeRect(-hw, -hh, obj.w, obj.h);
-                if (obj.src && obj.label) {
+                if (hasLabelBar) {
                     c.fillStyle = bp ? '#172554' : '#ffffff';
                     c.fillRect(-hw, hh - 6, obj.w, 6);
                     c.strokeRect(-hw, hh - 6, obj.w, 6);
@@ -2816,10 +2837,40 @@
                 const dy = p.y - state.pointer.startPaper.y;
                 const o = state.pointer.orig;
                 const h = state.pointer.resizeHandle;
-                if (h.includes('r')) sel.w = Math.max(4, snapVal(o.w + dx));
-                if (h.includes('b')) sel.h = Math.max(4, snapVal(o.h + dy));
-                if (h.includes('l')) { const nw = Math.max(4, snapVal(o.w - dx)); sel.x = o.x + (o.w - nw); sel.w = nw; }
-                if (h.includes('t')) { const nh = Math.max(4, snapVal(o.h - dy)); sel.y = o.y + (o.h - nh); sel.h = nh; }
+
+                // Pertahankan rasio asli foto SketchUp saat resize dari sudut
+                if (sel.type === 'sketchup' && sel.keepAspect !== false) {
+                    const labelH = (sel.showFrame && sel.src && sel.label) ? 6 : 0;
+                    const baseImgH = Math.max(4, o.h - labelH);
+                    const ratio = (sel.natW && sel.natH) ? (sel.natW / sel.natH) : (o.w / baseImgH);
+
+                    const rawW = h.includes('r') ? (o.w + dx) : (o.w - dx);
+                    const rawImgH = (h.includes('b') ? (o.h + dy) : (o.h - dy)) - labelH;
+                    const scaleW = rawW / Math.max(1, o.w);
+                    const scaleH = rawImgH / Math.max(1, baseImgH);
+                    const useW = Math.abs(scaleW - 1) >= Math.abs(scaleH - 1);
+
+                    let nw, nImgH;
+                    if (useW) {
+                        nw = Math.max(8, snapVal(rawW));
+                        nImgH = Math.max(6, nw / ratio);
+                    } else {
+                        nImgH = Math.max(6, snapVal(rawImgH));
+                        nw = Math.max(8, nImgH * ratio);
+                    }
+                    const nh = Math.round((nImgH + labelH) * 10) / 10;
+                    nw = Math.round(nw * 10) / 10;
+
+                    sel.w = nw;
+                    sel.h = nh;
+                    sel.x = h.includes('l') ? (o.x + o.w - nw) : o.x;
+                    sel.y = h.includes('t') ? (o.y + o.h - nh) : o.y;
+                } else {
+                    if (h.includes('r')) sel.w = Math.max(4, snapVal(o.w + dx));
+                    if (h.includes('b')) sel.h = Math.max(4, snapVal(o.h + dy));
+                    if (h.includes('l')) { const nw = Math.max(4, snapVal(o.w - dx)); sel.x = o.x + (o.w - nw); sel.w = nw; }
+                    if (h.includes('t')) { const nh = Math.max(4, snapVal(o.h - dy)); sel.y = o.y + (o.h - nh); sel.h = nh; }
+                }
                 syncPropsPanel();
                 render();
             } else if (state.pointer.mode === 'draw') {
@@ -2844,10 +2895,7 @@
                     showToast(`${obj.label || obj.kind} dipasang`);
                     const multi = document.getElementById('chkMultiPlaceSymbol')?.checked;
                     if (!multi) {
-                        state.pendingSymbol = null;
-                        document.getElementById('symbolPlaceBanner').classList.add('hidden');
-                        setTool('select');
-                        updateSymbolButtonHighlights();
+                        cancelSymbolPlacement();
                     }
                 }
             } else if (mode === 'draw') {
@@ -2886,13 +2934,13 @@
         // =====================================================================
         function setTool(tool) {
             state.tool = tool;
+            document.getElementById('statusTool').textContent = tool.toUpperCase();
             if (tool !== 'placeIso' && tool !== 'placeView') {
                 state.pendingSymbol = null;
-                const b = document.getElementById('symbolPlaceBanner');
-                if (b) b.classList.add('hidden');
+                const banner = document.getElementById('symbolPlaceBanner');
+                if (banner) banner.classList.add('hidden');
                 updateSymbolButtonHighlights();
             }
-            document.getElementById('statusTool').textContent = tool.toUpperCase();
             document.querySelectorAll('.tool-btn').forEach(btn => {
                 const active = btn.dataset.tool === tool;
                 btn.className = active
@@ -2902,22 +2950,83 @@
             canvas.style.cursor = tool === 'pan' ? 'grab' : (tool === 'select' ? 'default' : 'crosshair');
         }
 
+        function moveSheetToIndex(fromIdx, toIdx) {
+            const total = state.sheets.length;
+            if (total <= 1) {
+                showToast('Tambahkan lembar lain untuk memindahkan urutan');
+                return;
+            }
+            const target = Math.max(0, Math.min(total - 1, toIdx));
+            if (fromIdx === target) return;
+
+            const activeObj = state.sheets[state.activeSheetIdx];
+            const [moved] = state.sheets.splice(fromIdx, 1);
+            state.sheets.splice(target, 0, moved);
+            state.activeSheetIdx = state.sheets.indexOf(activeObj);
+
+            pushHistory();
+            syncAllUI();
+            render();
+            showToast(`"${moved.title}" dipindah ke halaman ${target + 1} dari ${total}`);
+        }
+
         function renderSheetTabs() {
             const wrap = document.getElementById('sheetTabsContainer');
             wrap.innerHTML = '';
             state.sheets.forEach((sh, i) => {
                 const active = i === state.activeSheetIdx;
                 const btn = document.createElement('button');
+                btn.draggable = true;
+                btn.title = 'Klik untuk buka • Seret kanan/kiri untuk memindah urutan halaman';
                 btn.className = active
-                    ? 'px-3 py-1 rounded-md text-[11px] font-bold bg-blue-600 text-white shadow shrink-0 flex items-center gap-1.5'
-                    : 'px-3 py-1 rounded-md text-[11px] font-medium bg-slate-900 hover:bg-slate-800 text-slate-400 border border-slate-800 shrink-0 flex items-center gap-1.5';
-                btn.innerHTML = `<span class="font-mono-tech opacity-80">${sh.drawNo}</span><span>${sh.title}</span>`;
+                    ? 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-blue-600 text-white shadow shrink-0 flex items-center gap-1.5 cursor-grab active:cursor-grabbing border-2 border-transparent transition'
+                    : 'px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-900 hover:bg-slate-800 text-slate-400 border-2 border-slate-800 shrink-0 flex items-center gap-1.5 cursor-grab active:cursor-grabbing transition';
+                btn.innerHTML = `<span class="opacity-50 text-[10px] tracking-tighter">⋮⋮</span><span class="font-mono-tech text-[10px] px-1 rounded ${active ? 'bg-blue-700/80 text-white' : 'bg-slate-800 text-slate-300'}">${i + 1}</span><span class="font-mono-tech opacity-85">${sh.drawNo}</span><span>${sh.title}</span>`;
+
                 btn.onclick = () => {
                     state.activeSheetIdx = i;
                     state.selectedId = null;
                     syncAllUI();
                     fitPaperToScreen();
                 };
+
+                // Drag & Drop pengurutan tab lembar
+                btn.addEventListener('dragstart', e => {
+                    state.draggedSheetIdx = i;
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', String(i));
+                    btn.classList.add('opacity-50');
+                });
+                btn.addEventListener('dragend', () => {
+                    state.draggedSheetIdx = null;
+                    btn.classList.remove('opacity-50');
+                    wrap.querySelectorAll('button').forEach(b => b.classList.remove('border-l-cyan-400', 'border-r-cyan-400'));
+                });
+                btn.addEventListener('dragover', e => {
+                    if (state.draggedSheetIdx === null || state.draggedSheetIdx === i) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    const rect = btn.getBoundingClientRect();
+                    const isRight = (e.clientX - rect.left) > rect.width / 2;
+                    btn.classList.toggle('border-r-cyan-400', isRight);
+                    btn.classList.toggle('border-l-cyan-400', !isRight);
+                });
+                btn.addEventListener('dragleave', () => {
+                    btn.classList.remove('border-l-cyan-400', 'border-r-cyan-400');
+                });
+                btn.addEventListener('drop', e => {
+                    e.preventDefault();
+                    btn.classList.remove('border-l-cyan-400', 'border-r-cyan-400');
+                    const fromIdx = state.draggedSheetIdx;
+                    state.draggedSheetIdx = null;
+                    if (fromIdx === null || fromIdx === i) return;
+                    const rect = btn.getBoundingClientRect();
+                    const isRight = (e.clientX - rect.left) > rect.width / 2;
+                    let targetIdx = isRight ? i + 1 : i;
+                    if (fromIdx < targetIdx) targetIdx -= 1;
+                    moveSheetToIndex(fromIdx, targetIdx);
+                });
+
                 wrap.appendChild(btn);
             });
         }
@@ -3048,6 +3157,7 @@
                 document.getElementById('propOpacityVal').textContent = `${Math.round((sel.opacity ?? 1) * 100)}%`;
                 document.getElementById('propImgMultiply').checked = !!sel.multiply;
                 document.getElementById('propImgFrame').checked = !!sel.showFrame;
+                document.getElementById('propImgKeepAspect').checked = sel.keepAspect !== false;
                 document.getElementById('propImgLock').checked = !!sel.locked;
             }
 
@@ -3134,32 +3244,80 @@
         // =====================================================================
         // 9. UPLOAD SKETCHUP, LOGO, & FOTO MATERIAL (KOMPRESI 160x160)
         // =====================================================================
-        function handleSketchupImageDataUrl(dataUrl, fileName) {
-            if (state.pendingUploadTargetId) {
-                const target = activeSheet().objects.find(o => o.id === state.pendingUploadTargetId);
-                state.pendingUploadTargetId = null;
-                if (target) {
-                    target.src = dataUrl;
-                    if (!target.label || target.label.includes('KLIK')) target.label = fileName || 'PERSPEKTIF SKETCHUP';
-                    getCachedImage(dataUrl);
-                    pushHistory(); syncAllUI(); render();
-                    showToast('Foto SketchUp berhasil dimasukkan');
-                    return;
-                }
+        function fitSketchupBoxToNaturalAspect(obj, maxW, maxH, keepCenter = true) {
+            if (!obj || !obj.natW || !obj.natH) return;
+            const labelH = (obj.showFrame && obj.src && obj.label) ? 6 : 0;
+            const availW = Math.max(12, maxW);
+            const availH = Math.max(12, maxH - labelH);
+            const ratio = Math.min(availW / obj.natW, availH / obj.natH);
+            const newW = Math.max(10, Math.round(obj.natW * ratio * 10) / 10);
+            const newH = Math.max(10, Math.round((obj.natH * ratio + labelH) * 10) / 10);
+            if (keepCenter) {
+                const cx = obj.x + obj.w / 2;
+                const cy = obj.y + obj.h / 2;
+                obj.x = Math.round((cx - newW / 2) * 10) / 10;
+                obj.y = Math.round((cy - newH / 2) * 10) / 10;
             }
-            const dim = getPaperDim();
-            const obj = {
-                id: genId('img'), type: 'sketchup',
-                x: Math.round(dim.w / 2 - 60), y: Math.round(dim.h / 2 - 42),
-                w: 120, h: 84, rot: 0, src: dataUrl,
-                label: (fileName || 'SKETCHUP VIEW').replace(/\.[^.]+$/, '').toUpperCase(),
-                opacity: 1, filter: 'none', multiply: false, showFrame: true, locked: false
+            obj.w = newW;
+            obj.h = newH;
+        }
+
+        function handleSketchupImageDataUrl(dataUrl, fileName) {
+            const targetId = state.pendingUploadTargetId;
+            state.pendingUploadTargetId = null;
+
+            const applyLoadedPhoto = (natW, natH) => {
+                const safeW = natW || 1200;
+                const safeH = natH || 840;
+
+                if (targetId) {
+                    const target = activeSheet().objects.find(o => o.id === targetId);
+                    if (target) {
+                        target.src = dataUrl;
+                        target.natW = safeW;
+                        target.natH = safeH;
+                        target.keepAspect = true;
+                        if (!target.label || target.label.includes('KLIK')) {
+                            target.label = (fileName || 'PERSPEKTIF SKETCHUP').replace(/\.[^.]+$/, '').toUpperCase();
+                        }
+                        // Sesuaikan bingkai agar pas dengan proporsi asli foto di dalam kotak viewport
+                        fitSketchupBoxToNaturalAspect(target, target.w, target.h, true);
+                        getCachedImage(dataUrl);
+                        pushHistory(); syncAllUI(); render();
+                        showToast('Foto SketchUp dimasukkan sesuai rasio asli');
+                        return;
+                    }
+                }
+
+                const dim = getPaperDim();
+                const maxW = Math.min(145, dim.w * 0.45);
+                const maxH = Math.min(105, dim.h * 0.45);
+                const label = (fileName || 'SKETCHUP VIEW').replace(/\.[^.]+$/, '').toUpperCase();
+                const labelH = label ? 6 : 0;
+                const scale = Math.min(maxW / safeW, Math.max(16, maxH - labelH) / safeH);
+                const w = Math.max(15, Math.round(safeW * scale * 10) / 10);
+                const h = Math.max(15, Math.round((safeH * scale + labelH) * 10) / 10);
+
+                const obj = {
+                    id: genId('img'), type: 'sketchup',
+                    x: Math.round((dim.w / 2 - w / 2) * 10) / 10,
+                    y: Math.round((dim.h / 2 - h / 2) * 10) / 10,
+                    w, h, rot: 0, src: dataUrl,
+                    natW: safeW, natH: safeH, keepAspect: true,
+                    label,
+                    opacity: 1, filter: 'none', multiply: false, showFrame: true, locked: false
+                };
+                activeSheet().objects.push(obj);
+                state.selectedId = obj.id;
+                getCachedImage(dataUrl);
+                pushHistory(); syncAllUI(); render();
+                showToast('Foto SketchUp ditambahkan sesuai bentuk aslinya');
             };
-            activeSheet().objects.push(obj);
-            state.selectedId = obj.id;
-            getCachedImage(dataUrl);
-            pushHistory(); syncAllUI(); render();
-            showToast('Foto SketchUp ditambahkan ke kertas');
+
+            const probe = new Image();
+            probe.onload = () => applyLoadedPhoto(probe.naturalWidth, probe.naturalHeight);
+            probe.onerror = () => applyLoadedPhoto(1200, 840);
+            probe.src = dataUrl;
         }
 
         function processSketchupFiles(files) {
@@ -3618,8 +3776,29 @@
             };
             document.getElementById('propX').oninput = e => updateSel(s => { const v = parseFloat(e.target.value) || 0; if ('x1' in s) { const d = v - s.x1; s.x1 = v; s.x2 += d; } else s.x = v; });
             document.getElementById('propY').oninput = e => updateSel(s => { const v = parseFloat(e.target.value) || 0; if ('y1' in s) { const d = v - s.y1; s.y1 = v; s.y2 += d; } else s.y = v; });
-            document.getElementById('propW').oninput = e => updateSel(s => { s.w = Math.max(2, parseFloat(e.target.value) || 10); });
-            document.getElementById('propH').oninput = e => updateSel(s => { s.h = Math.max(2, parseFloat(e.target.value) || 10); });
+            document.getElementById('propW').oninput = e => updateSel(s => {
+                const nw = Math.max(2, parseFloat(e.target.value) || 10);
+                if (s.type === 'sketchup' && s.keepAspect !== false && s.natW && s.natH) {
+                    const labelH = (s.showFrame && s.src && s.label) ? 6 : 0;
+                    s.w = nw;
+                    s.h = Math.max(6, Math.round(((nw * s.natH / s.natW) + labelH) * 10) / 10);
+                    document.getElementById('propH').value = Math.round(s.h);
+                } else {
+                    s.w = nw;
+                }
+            });
+            document.getElementById('propH').oninput = e => updateSel(s => {
+                const nh = Math.max(2, parseFloat(e.target.value) || 10);
+                if (s.type === 'sketchup' && s.keepAspect !== false && s.natW && s.natH) {
+                    const labelH = (s.showFrame && s.src && s.label) ? 6 : 0;
+                    const imgH = Math.max(4, nh - labelH);
+                    s.h = nh;
+                    s.w = Math.max(6, Math.round((imgH * s.natW / s.natH) * 10) / 10);
+                    document.getElementById('propW').value = Math.round(s.w);
+                } else {
+                    s.h = nh;
+                }
+            });
             document.getElementById('propLabel').oninput = e => updateSel(s => { s.label = e.target.value; });
             document.getElementById('propMaterial').onchange = e => updateSel(s => { s.materialId = e.target.value; });
             document.getElementById('propRotation').oninput = e => updateSel(s => { s.rot = parseInt(e.target.value, 10) || 0; document.getElementById('propRotVal').textContent = `${s.rot}°`; });
@@ -3647,7 +3826,23 @@
             document.getElementById('propImgOpacity').oninput = e => updateSel(s => { s.opacity = parseInt(e.target.value, 10) / 100; document.getElementById('propOpacityVal').textContent = `${e.target.value}%`; });
             document.getElementById('propImgMultiply').onchange = e => updateSel(s => { s.multiply = e.target.checked; });
             document.getElementById('propImgFrame').onchange = e => updateSel(s => { s.showFrame = e.target.checked; });
+            document.getElementById('propImgKeepAspect').onchange = e => updateSel(s => { s.keepAspect = e.target.checked; });
             document.getElementById('propImgLock').onchange = e => updateSel(s => { s.locked = e.target.checked; });
+            document.getElementById('btnResetImgAspect').onclick = () => updateSel(s => {
+                if (s.type !== 'sketchup' || !s.src) return;
+                const img = getCachedImage(s.src);
+                if (img && img.complete && img.naturalWidth) {
+                    s.natW = img.naturalWidth;
+                    s.natH = img.naturalHeight;
+                }
+                if (s.natW && s.natH) {
+                    s.keepAspect = true;
+                    fitSketchupBoxToNaturalAspect(s, s.w, Math.max(s.h, s.w * (s.natH / s.natW) + 6), true);
+                    syncPropsPanel();
+                    pushHistory();
+                    showToast('Bingkai disesuaikan ke rasio asli foto');
+                }
+            });
 
             // Properti Simbol Tampak & ISO
             document.getElementById('propViewStyle').onchange = e => updateSel(s => { s.viewStyle = e.target.value; syncPropsPanel(); });
@@ -3705,19 +3900,21 @@
                     pushHistory(); syncAllUI(); render();
                 });
             };
+            document.getElementById('btnMoveSheetFirst').onclick = () => {
+                moveSheetToIndex(state.activeSheetIdx, 0);
+            };
             document.getElementById('btnMoveSheetLeft').onclick = () => {
-                if (state.activeSheetIdx <= 0) return;
-                const i = state.activeSheetIdx;
-                [state.sheets[i - 1], state.sheets[i]] = [state.sheets[i], state.sheets[i - 1]];
-                state.activeSheetIdx--;
-                syncAllUI(); render();
+                if (state.sheets.length <= 1) { showToast('Tambahkan lembar lain untuk memindahkan urutan'); return; }
+                const target = state.activeSheetIdx > 0 ? state.activeSheetIdx - 1 : state.sheets.length - 1;
+                moveSheetToIndex(state.activeSheetIdx, target);
             };
             document.getElementById('btnMoveSheetRight').onclick = () => {
-                if (state.activeSheetIdx >= state.sheets.length - 1) return;
-                const i = state.activeSheetIdx;
-                [state.sheets[i + 1], state.sheets[i]] = [state.sheets[i], state.sheets[i + 1]];
-                state.activeSheetIdx++;
-                syncAllUI(); render();
+                if (state.sheets.length <= 1) { showToast('Tambahkan lembar lain untuk memindahkan urutan'); return; }
+                const target = state.activeSheetIdx < state.sheets.length - 1 ? state.activeSheetIdx + 1 : 0;
+                moveSheetToIndex(state.activeSheetIdx, target);
+            };
+            document.getElementById('btnMoveSheetLast').onclick = () => {
+                moveSheetToIndex(state.activeSheetIdx, state.sheets.length - 1);
             };
             document.getElementById('btnDelSheet').onclick = () => {
                 if (state.sheets.length <= 1) { showToast('Minimal harus ada 1 lembar'); return; }
