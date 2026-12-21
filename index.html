@@ -254,7 +254,7 @@
                     <p class="text-[10px] text-slate-500">Tip: Tabel Material dapat digeser (drag) langsung di atas kertas.</p>
                 </div>
                 <div>
-                    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1 mb-1">16 Material Standar (Klik untuk Pilih)</div>
+                    <div id="sidebarMatHeading" class="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1 mb-1">Material Lembar Ini (Klik untuk Pilih)</div>
                     <div id="sidebarMaterialList" class="space-y-1"></div>
                 </div>
             </div>
@@ -641,8 +641,8 @@
         <div class="bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[88vh] flex flex-col overflow-hidden">
             <div class="px-5 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                    <h2 class="text-sm font-bold text-white">Editor Tabel Material & Foto Material</h2>
-                    <p class="text-[11px] text-slate-400">Edit kode, nama, spesifikasi, warna, pola arsiran CAD, atau unggah foto material (otomatis dikompresi 160×160px).</p>
+                    <h2 id="matModalTitle" class="text-sm font-bold text-white">Editor Tabel Material & Foto Material</h2>
+                    <p id="matModalSubtitle" class="text-[11px] text-slate-400">Perubahan hanya berlaku pada lembar aktif. Edit kode, nama, spesifikasi, warna, arsiran, atau unggah foto material (160×160px).</p>
                 </div>
                 <div class="flex items-center gap-2">
                     <button id="btnMatAddRow" class="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white">+ Tambah Material</button>
@@ -903,6 +903,43 @@
         // =====================================================================
         function activeSheet() { return state.sheets[state.activeSheetIdx]; }
 
+        function activeMaterials(sheet = activeSheet()) {
+            if (!sheet) return state.materials;
+            if (!Array.isArray(sheet.materials) || !sheet.materials.length) {
+                sheet.materials = JSON.parse(JSON.stringify(DEFAULT_MATERIALS));
+            }
+            return sheet.materials;
+        }
+
+        function ensureSheetsMaterials(fallbackList) {
+            const base = Array.isArray(fallbackList) && fallbackList.length ? fallbackList : DEFAULT_MATERIALS;
+            state.sheets.forEach(sh => {
+                if (!Array.isArray(sh.materials) || !sh.materials.length) {
+                    sh.materials = JSON.parse(JSON.stringify(base));
+                }
+            });
+        }
+
+        /**
+         * Menyelaraskan nomor halaman & angka urut No. Gambar (mis. F-01, A-02)
+         * agar otomatis mengikuti susunan halaman terbaru.
+         */
+        function syncSheetPageNumbers() {
+            state.sheets.forEach((sh, idx) => {
+                const num = idx + 1;
+                sh.pageNo = num;
+                if (typeof sh.drawNo === 'string' && sh.drawNo.trim()) {
+                    const m = sh.drawNo.trim().match(/^(.*?)(\d+)$/);
+                    if (m) {
+                        const padLen = Math.max(2, m[2].length);
+                        sh.drawNo = m[1] + String(num).padStart(padLen, '0');
+                    }
+                } else {
+                    sh.drawNo = `A-${String(num).padStart(2, '0')}`;
+                }
+            });
+        }
+
         function getPaperDim(sheet = activeSheet()) {
             const base = PAPER_SIZES[sheet.paperSize] || PAPER_SIZES.A3;
             return sheet.orient === 'L' ? { w: base.w, h: base.h } : { w: base.h, h: base.w };
@@ -939,8 +976,9 @@
             return (cm * 10) / sheet.scale;
         }
 
-        function getMaterialById(id) {
-            return state.materials.find(m => m.id === id) || state.materials[0];
+        function getMaterialById(id, sheet = activeSheet()) {
+            const list = activeMaterials(sheet);
+            return list.find(m => m.id === id) || list[0];
         }
 
         /**
@@ -1045,7 +1083,8 @@
         }
 
         function getMaterialPattern(c, mat, isBlueprint) {
-            const key = `${mat.id}_${mat.color}_${mat.hatch}_${mat.photo ? 'p' : 'n'}_${isBlueprint}_${state.useMatPhoto}`;
+            const photoSig = mat.photo ? `${mat.photo.length}_${mat.photo.slice(-24)}` : 'n';
+            const key = `${mat.id}_${mat.color}_${mat.hatch}_${photoSig}_${isBlueprint}_${state.useMatPhoto}`;
             if (patternCache.has(key)) return patternCache.get(key);
 
             const pCanvas = document.createElement('canvas');
@@ -1190,7 +1229,7 @@
             ];
         }
 
-        function makeSheet(title, drawNo, scale, objects, matTablePos) {
+        function makeSheet(title, drawNo, scale, objects, matTablePos, materials) {
             return {
                 id: genId('sheet'),
                 title,
@@ -1201,6 +1240,7 @@
                 tbLayout: 'corner',
                 showMatTable: true,
                 matTable: matTablePos || { x: 285, y: 18, w: 122 },
+                materials: JSON.parse(JSON.stringify(Array.isArray(materials) && materials.length ? materials : DEFAULT_MATERIALS)),
                 objects
             };
         }
@@ -1209,7 +1249,7 @@
         // 5. UNDO / REDO & TOAST / MODAL INPUT
         // =====================================================================
         function pushHistory() {
-            const snap = JSON.stringify({ sheets: state.sheets, activeSheetIdx: state.activeSheetIdx, materials: state.materials });
+            const snap = JSON.stringify({ sheets: state.sheets, activeSheetIdx: state.activeSheetIdx });
             if (state.history.idx < state.history.stack.length - 1) {
                 state.history.stack = state.history.stack.slice(0, state.history.idx + 1);
             }
@@ -1225,7 +1265,8 @@
             const data = JSON.parse(state.history.stack[state.history.idx]);
             state.sheets = data.sheets;
             state.activeSheetIdx = Math.min(data.activeSheetIdx, state.sheets.length - 1);
-            state.materials = data.materials;
+            ensureSheetsMaterials(data.materials);
+            patternCache.clear();
             state.selectedId = null;
             syncAllUI();
             render();
@@ -1237,7 +1278,8 @@
             const data = JSON.parse(state.history.stack[state.history.idx]);
             state.sheets = data.sheets;
             state.activeSheetIdx = Math.min(data.activeSheetIdx, state.sheets.length - 1);
-            state.materials = data.materials;
+            ensureSheetsMaterials(data.materials);
+            patternCache.clear();
             state.selectedId = null;
             syncAllUI();
             render();
@@ -1467,7 +1509,7 @@
                 drawTextInBox(c, `SKALA 1:${sheet.scale}  |  ${sheet.paperSize} ${sheet.orient === 'L' ? 'Landscape' : 'Portrait'}`, bx + col1 + col2, by + 20, col3, 7, { size: 2.3, color: muted, family: 'JetBrains Mono, monospace' });
 
                 drawTextInBox(c, sheet.drawNo, bx + col1 + col2 + col3, by + 2, col4, 12, { align: 'center', size: 5, weight: '700', color: fg, family: 'JetBrains Mono, monospace' });
-                drawTextInBox(c, `TGL: ${state.project.date} | REV: ${state.project.rev} | LBR ${sheetIdxText}`, bx + col1 + col2 + col3, by + 15, col4, 11, { align: 'center', size: 2.1, color: muted, wrap: true });
+                drawTextInBox(c, `TGL: ${state.project.date} | REV: ${state.project.rev} | HAL ${sheetIdxText}`, bx + col1 + col2 + col3, by + 15, col4, 11, { align: 'center', size: 2.1, color: muted, wrap: true });
             } else if (layout === 'right') {
                 c.lineWidth = 0.3;
                 const rows = [34, 24, 34, 22, 22, 24];
@@ -1498,7 +1540,7 @@
 
                 drawProjectionSymbol(c, bx + 4, cy + 2, 24, 16, state.project.projection, fg);
                 drawTextInBox(c, sheet.drawNo, bx + 30, cy, bw - 30, 14, { align: 'center', size: 4.5, weight: '700', color: fg, family: 'JetBrains Mono, monospace' });
-                drawTextInBox(c, `LEMBAR ${sheetIdxText}`, bx + 30, cy + 13, bw - 30, 8, { align: 'center', size: 2.2, color: muted });
+                drawTextInBox(c, `HALAMAN ${sheetIdxText}`, bx + 30, cy + 13, bw - 30, 8, { align: 'center', size: 2.2, color: muted });
             } else {
                 // Layout Standar Kanan Bawah (Corner)
                 c.lineWidth = 0.3;
@@ -1545,13 +1587,13 @@
                 drawProjectionSymbol(c, bx + c1 + c2 + c3 + 1, r3y + 1, c4 - 2, 10, state.project.projection, fg);
 
                 drawTextInBox(c, sheet.drawNo, bx + c1 + c2 + c3 + c4, r3y + 0.5, c5, 7.5, { align: 'center', size: 3.8, weight: '700', color: fg, family: 'JetBrains Mono, monospace' });
-                drawTextInBox(c, `LBR ${sheetIdxText}`, bx + c1 + c2 + c3 + c4, r3y + 7.5, c5, 4, { align: 'center', size: 1.8, color: muted });
+                drawTextInBox(c, `HAL. ${sheetIdxText}`, bx + c1 + c2 + c3 + c4, r3y + 7.5, c5, 4, { align: 'center', size: 1.8, color: muted });
             }
             c.restore();
         }
 
         function getMaterialTableBounds(sheet) {
-            const mats = state.materials.filter(m => m.visible);
+            const mats = activeMaterials(sheet).filter(m => m.visible);
             const rowH = 8.5;
             const headerH = 12;
             const w = sheet.matTable?.w || 122;
@@ -1633,7 +1675,7 @@
                 const ang = Math.atan2(dy, dx);
                 c.translate(obj.x1, obj.y1);
                 c.rotate(ang);
-                const mat = getMaterialById(obj.materialId || 'M-10');
+                const mat = getMaterialById(obj.materialId || 'M-10', sheet);
                 c.fillStyle = getMaterialPattern(c, mat, bp);
                 c.fillRect(0, -thick / 2, len, thick);
                 c.strokeStyle = fg;
@@ -1652,7 +1694,7 @@
             else if (obj.type === 'rect') {
                 c.translate(obj.x + obj.w / 2, obj.y + obj.h / 2);
                 c.rotate((obj.rot || 0) * Math.PI / 180);
-                const mat = getMaterialById(obj.materialId || 'M-01');
+                const mat = getMaterialById(obj.materialId || 'M-01', sheet);
                 c.fillStyle = getMaterialPattern(c, mat, bp);
                 c.fillRect(-obj.w / 2, -obj.h / 2, obj.w, obj.h);
                 c.strokeStyle = fg;
@@ -1664,7 +1706,7 @@
             }
             else if (obj.type === 'circle') {
                 const r = Math.max(1, obj.w / 2);
-                const mat = getMaterialById(obj.materialId || 'M-01');
+                const mat = getMaterialById(obj.materialId || 'M-01', sheet);
                 c.fillStyle = getMaterialPattern(c, mat, bp);
                 c.beginPath(); c.arc(obj.x + r, obj.y + r, r, 0, Math.PI * 2); c.fill();
                 c.strokeStyle = fg; c.lineWidth = 0.4; c.stroke();
@@ -1722,7 +1764,7 @@
                 c.stroke();
             }
             else if (obj.type === 'furniture') {
-                drawFurnitureObj(c, obj, bp, fg, muted);
+                drawFurnitureObj(c, obj, sheet, bp, fg, muted);
             }
             else if (obj.type === 'dimension') {
                 drawDimensionObj(c, obj, sheet, fg, bp);
@@ -1758,11 +1800,11 @@
             c.restore();
         }
 
-        function drawFurnitureObj(c, obj, bp, fg, muted) {
+        function drawFurnitureObj(c, obj, sheet, bp, fg, muted) {
             c.translate(obj.x + obj.w / 2, obj.y + obj.h / 2);
             c.rotate((obj.rot || 0) * Math.PI / 180);
             const hw = obj.w / 2, hh = obj.h / 2;
-            const mat = getMaterialById(obj.materialId || 'M-01');
+            const mat = getMaterialById(obj.materialId || 'M-01', sheet);
             c.fillStyle = getMaterialPattern(c, mat, bp);
             c.strokeStyle = fg;
             c.lineWidth = 0.35;
@@ -2907,7 +2949,7 @@
                     else if (state.tool === 'line' || state.tool === 'dashed') obj = { id: genId('ln'), type: state.tool, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
                     else if (state.tool === 'dimension') obj = { id: genId('dim'), type: 'dimension', x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, unit: 'cm', endStyle: 'tick', label: '' };
                     else if (state.tool === 'callout') {
-                        const mat = getMaterialById(state.activeMaterialId);
+                        const mat = getMaterialById(state.activeMaterialId, activeSheet());
                         obj = { id: genId('call'), type: 'callout', x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, materialId: mat.id, label: `${mat.id} ${mat.name}` };
                     } else if (state.tool === 'rect' || state.tool === 'circle') {
                         const x = Math.min(p1.x, p2.x), y = Math.min(p1.y, p2.y);
@@ -2963,11 +3005,12 @@
             const [moved] = state.sheets.splice(fromIdx, 1);
             state.sheets.splice(target, 0, moved);
             state.activeSheetIdx = state.sheets.indexOf(activeObj);
+            syncSheetPageNumbers();
 
             pushHistory();
             syncAllUI();
             render();
-            showToast(`"${moved.title}" dipindah ke halaman ${target + 1} dari ${total}`);
+            showToast(`"${moved.title}" dipindah ke halaman ${target + 1} (${moved.drawNo})`);
         }
 
         function renderSheetTabs() {
@@ -3068,8 +3111,18 @@
             list.innerHTML = '';
             const selMat = document.getElementById('propMaterial');
             selMat.innerHTML = '';
+            const sh = activeSheet();
+            const mats = activeMaterials(sh);
 
-            state.materials.forEach(m => {
+            const heading = document.getElementById('sidebarMatHeading');
+            if (heading && sh) {
+                heading.textContent = `Material Hal. ${state.activeSheetIdx + 1} (${sh.drawNo}) — Khusus Lembar Ini`;
+            }
+            if (!mats.some(m => m.id === state.activeMaterialId) && mats.length) {
+                state.activeMaterialId = mats[0].id;
+            }
+
+            mats.forEach(m => {
                 const opt = document.createElement('option');
                 opt.value = m.id; opt.textContent = `${m.id} — ${m.name}`;
                 selMat.appendChild(opt);
@@ -3370,7 +3423,19 @@
         function renderMaterialModalRows() {
             const tbody = document.getElementById('matModalBody');
             tbody.innerHTML = '';
-            state.materials.forEach((m, idx) => {
+            const sh = activeSheet();
+            const mats = activeMaterials(sh);
+
+            const titleEl = document.getElementById('matModalTitle');
+            const subEl = document.getElementById('matModalSubtitle');
+            if (titleEl && sh) {
+                titleEl.textContent = `Editor Tabel Material — Hal. ${state.activeSheetIdx + 1} (${sh.drawNo}: ${sh.title})`;
+            }
+            if (subEl) {
+                subEl.textContent = 'Perubahan & penambahan material hanya berlaku untuk lembar aktif ini (tidak mengubah halaman lain).';
+            }
+
+            mats.forEach((m, idx) => {
                 const tr = document.createElement('tr');
                 tr.className = 'hover:bg-slate-800/40';
                 tr.innerHTML = `
@@ -3416,8 +3481,8 @@
                     };
                 }
                 tr.querySelector('.mat-del-row').onclick = () => {
-                    if (state.materials.length <= 1) return;
-                    state.materials.splice(idx, 1);
+                    if (mats.length <= 1) return;
+                    mats.splice(idx, 1);
                     patternCache.clear();
                     renderMaterialModalRows(); renderSidebarMaterials(); render();
                 };
@@ -3728,21 +3793,28 @@
             document.getElementById('btnCloseMatModal').onclick = closeMaterialModal;
             document.getElementById('btnDoneMatModal').onclick = closeMaterialModal;
             document.getElementById('btnMatAddRow').onclick = () => {
-                const num = String(state.materials.length + 1).padStart(2, '0');
-                state.materials.push({ id: `M-${num}`, name: 'Material Baru', spec: 'Spesifikasi Finishing', color: '#cbd5e1', hatch: 'hatch', photo: '', visible: true });
-                renderMaterialModalRows(); render();
+                const mats = activeMaterials();
+                let maxNum = mats.length;
+                mats.forEach(m => {
+                    const match = String(m.id || '').match(/(\d+)$/);
+                    if (match) maxNum = Math.max(maxNum, parseInt(match[1], 10));
+                });
+                const num = String(maxNum + 1).padStart(2, '0');
+                mats.push({ id: `M-${num}`, name: 'Material Baru', spec: 'Spesifikasi Finishing', color: '#cbd5e1', hatch: 'hatch', photo: '', visible: true });
+                renderMaterialModalRows(); renderSidebarMaterials(); render();
             };
             document.getElementById('matPhotoInput').onchange = e => {
                 const file = e.target.files[0];
                 if (!file || !state.pendingMatPhotoId) return;
-                const mat = state.materials.find(m => m.id === state.pendingMatPhotoId);
+                const mats = activeMaterials();
+                const mat = mats.find(m => m.id === state.pendingMatPhotoId);
                 if (mat) {
                     compressImageToSquareDataUrl(file, 160, dataUrl => {
                         mat.photo = dataUrl;
                         getCachedImage(dataUrl);
                         patternCache.clear();
                         renderMaterialModalRows(); renderSidebarMaterials(); render();
-                        showToast(`Foto material ${mat.id} diperbarui`);
+                        showToast(`Foto material ${mat.id} diperbarui khusus lembar ini`);
                     });
                 }
                 e.target.value = '';
@@ -3879,11 +3951,12 @@
             // Sheet Bar Actions
             document.getElementById('btnAddSheet').onclick = () => {
                 const n = state.sheets.length + 1;
-                state.sheets.push(makeSheet(`Lembar Kerja ${n}`, `A-0${n}`, 20, []));
+                state.sheets.push(makeSheet(`Lembar Kerja ${n}`, `A-${String(n).padStart(2, '0')}`, 20, []));
                 state.activeSheetIdx = state.sheets.length - 1;
                 state.selectedId = null;
+                syncSheetPageNumbers();
                 pushHistory(); syncAllUI(); fitPaperToScreen();
-                showToast('Lembar baru ditambahkan');
+                showToast(`Lembar baru ditambahkan (Halaman ${state.activeSheetIdx + 1})`);
             };
             document.getElementById('btnDupSheet').onclick = () => {
                 const copy = JSON.parse(JSON.stringify(activeSheet()));
@@ -3891,6 +3964,7 @@
                 copy.title += ' (Salinan)';
                 state.sheets.splice(state.activeSheetIdx + 1, 0, copy);
                 state.activeSheetIdx++;
+                syncSheetPageNumbers();
                 pushHistory(); syncAllUI(); render();
             };
             document.getElementById('btnRenameSheet').onclick = () => {
@@ -3921,6 +3995,7 @@
                 state.sheets.splice(state.activeSheetIdx, 1);
                 state.activeSheetIdx = Math.max(0, state.activeSheetIdx - 1);
                 state.selectedId = null;
+                syncSheetPageNumbers();
                 pushHistory(); syncAllUI(); fitPaperToScreen();
             };
 
@@ -3954,7 +4029,7 @@
 
             // Save / Load JSON, PNG, PDF
             document.getElementById('btnSaveJson').onclick = () => {
-                const blob = new Blob([JSON.stringify({ project: state.project, materials: state.materials, sheets: state.sheets }, null, 2)], { type: 'application/json' });
+                const blob = new Blob([JSON.stringify({ project: state.project, materials: activeMaterials(), sheets: state.sheets }, null, 2)], { type: 'application/json' });
                 const a = document.createElement('a');
                 a.download = `AlimoCAD_${(state.project.name || 'Proyek').replace(/\s+/g, '_')}.json`;
                 a.href = URL.createObjectURL(blob);
@@ -3971,6 +4046,7 @@
                         if (data.project) state.project = { ...state.project, ...data.project };
                         if (Array.isArray(data.materials)) state.materials = data.materials;
                         if (Array.isArray(data.sheets) && data.sheets.length) state.sheets = data.sheets;
+                        ensureSheetsMaterials(data.materials);
                         state.activeSheetIdx = 0; state.selectedId = null;
                         patternCache.clear();
                         pushHistory(); syncAllUI(); fitPaperToScreen();
@@ -4027,8 +4103,9 @@
             getCachedImage(DEFAULT_LOGO_DATAURL);
             state.sheets = [
                 makeSheet('Lemari Pakaian', 'F-01', 20, createWardrobeObjects(), { x: 285, y: 18, w: 122 }),
-                makeSheet('Denah Interior & SketchUp', 'A-01', 50, createInteriorObjects(), { x: 285, y: 18, w: 122 })
+                makeSheet('Denah Interior & SketchUp', 'A-02', 50, createInteriorObjects(), { x: 285, y: 18, w: 122 })
             ];
+            syncSheetPageNumbers();
             populateSymbolAndFurnitureGrids();
             bindEvents();
             pushHistory();
